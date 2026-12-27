@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+trap 'echo "Falha em $0, linha $LINENO: $BASH_COMMAND" >&2' ERR
+root=$(cd "$(dirname "$0")/.." && pwd)
+export T="$root/.tools"
+mkdir -p "$T"/{home,tmp,bin}
+export HOME="$T/home" TMPDIR="$T/tmp" IDF_PATH="$T/sdk"
+export PATH="$T/venv/bin:$T/xtensa-lx106-elf/bin:$T/bin:/usr/bin:/bin"
+export PYTHONHASHSEED=0 PYTHONNOUSERSITE=1 PIP_DISABLE_PIP_VERSION_CHECK=1 SOURCE_DATE_EPOCH=1704067200
+unset PYTHONHOME PYTHONPATH MAKEFLAGS MFLAGS PROJECT_VER BUILD_DIR_BASE SDKCONFIG SDKCONFIG_DEFAULTS
+cd "$T"
+fail() { echo "$*" >&2; exit 1; }
+for tool in git make gcc g++ flex bison curl tar sha256sum; do
+    command -v "$tool" >/dev/null || fail "Ferramenta ausente: $tool"
+done
+sdk_commit=89a3f254b63819035f65d9c5dcdae8864f1a6a8a
+lock="$root/scripts/requirements.lock"
+if [[ ${1:-} == setup ]]; then
+    source "$root/scripts/setup.sh"
+fi
+[[ -x venv/bin/python && -x bin/gperf && -x xtensa-lx106-elf/bin/xtensa-lx106-elf-gcc && -d sdk/.git ]] ||
+    fail "Ambiente ausente ou incompleto. Execute scripts/rtos setup."
+[[ $(git -C sdk rev-parse HEAD) == "$sdk_commit" && -z $(git -C sdk status --porcelain) ]] || fail "SDK divergente de v3.4"
+git -C sdk submodule status --recursive > submodules.txt
+[[ $(grep -c '^ ' submodules.txt) == 6 ]] || fail "Revise submódulos do SDK"
+[[ $(python -V) == 'Python 3.11.13' ]] || fail "Python inesperado"
+xtensa-lx106-elf-gcc --version | grep 'esp-2020r3-49-gd5524c1).*8.4.0'
+gperf --version | grep 'GNU gperf 3.1'
+make --version | grep 'GNU Make 4.4.1'
+python -m pip check
+python - "$lock" <<'PY'
+from importlib.metadata import version
+import sys
+for line in open(sys.argv[1]):
+    name, expected = line.split()[0].split("==")
+    if version(name) != expected:
+        sys.exit("Versão divergente: " + name)
+PY
+python sdk/tools/check_python_dependencies.py
+port=${PORT:-/dev/ttyUSB0}
+case ${1:-check} in
+    check|setup)
+        sha256sum -c "$root/scripts/downloads.sha256"
+        git -C sdk fsck --no-dangling
+        git -C sdk submodule foreach --recursive 'git fsck --no-dangling'
+        exit 0 ;;
+    monitor) exec python -m serial.tools.miniterm "$port" 115200 ;;
+    clean-build|build|size|flash) ;;
+    *) fail "Use setup, check, build, clean-build, size, flash ou monitor" ;;
+esac
+
+# Cada compilação limpa ganha diretório próprio, sem apagar provas anteriores.
+if [[ ! -L current && $1 != build && $1 != clean-build ]]; then
+    fail "Execute scripts/rtos build primeiro."
+fi
+if [[ $1 == clean-build || ! -L current ]]; then
+    work=$(mktemp -d "$T/rtos.XXXXXXXX")
+    cp -r "$root/rtos/." "$work/"
+    cd "$work"
+    make -j1 defconfig
+else
+    cd -P current
+    if ! diff -qr "$root/rtos/main" main >/dev/null || ! cmp -s "$root/rtos/Makefile" Makefile ||
+       ! cmp -s "$root/rtos/sdkconfig.defaults" sdkconfig.defaults; then
+        [[ $1 == build ]] || fail "Fontes alteradas. Compile novamente."
+        exec "$root/scripts/rtos" clean-build
+    fi
+fi
+case $1 in
+    build|clean-build)
+        ldfile="$PWD/build/esp8266/esp8266.project.ld"
+        make -j1 "$ldfile" 2>&1 | tee compile.log
+        python "$root/scripts/order_sections.py" "$ldfile"
+        make -j1 all 2>&1 | tee build.log
+        make -j1 size | tee size.log
+        (cd build && sha256sum lin_diag.bin bootloader/bootloader.bin partitions_singleapp.bin > SHA256SUMS)
+        ln -sfnT "$PWD" "$T/current"
+        echo "Artefatos: $PWD/build" ;;
+    size) make -j1 size ;;
+    flash)
+        (cd build && sha256sum -c SHA256SUMS)
+        read -r -p "Gravar em $port? Digite GRAVAR para confirmar: " answer
+        [[ $answer == GRAVAR ]] || fail "Gravação cancelada"
+        exec python "$IDF_PATH/components/esptool_py/esptool/esptool.py" --chip esp8266 --port "$port" --baud 115200 \
+            --before default_reset --after hard_reset write_flash -z --flash_mode dio --flash_freq 40m --flash_size 4MB \
+            0x0 build/bootloader/bootloader.bin 0x8000 build/partitions_singleapp.bin 0x10000 build/lin_diag.bin ;;
+esac

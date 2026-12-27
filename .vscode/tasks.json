@@ -1,0 +1,60 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "RTOS — Verificar ambiente",
+      "type": "process",
+      "command": "${workspaceFolder}/scripts/rtos",
+      "args": [
+        "check"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "RTOS — Compilar",
+      "type": "process",
+      "command": "${workspaceFolder}/scripts/rtos",
+      "args": [
+        "build"
+      ],
+      "problemMatcher": [],
+      "group": "build"
+    },
+    {
+      "label": "RTOS — Compilar do zero",
+      "type": "process",
+      "command": "${workspaceFolder}/scripts/rtos",
+      "args": [
+        "clean-build"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "RTOS — Relatório de memória",
+      "type": "process",
+      "command": "${workspaceFolder}/scripts/rtos",
+      "args": [
+        "size"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "RTOS — Gravar manualmente",
+      "type": "process",
+      "command": "${workspaceFolder}/scripts/rtos",
+      "args": [
+        "flash"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "RTOS — Monitor serial",
+      "type": "process",
+      "command": "${workspaceFolder}/scripts/rtos",
+      "args": [
+        "monitor"
+      ],
+      "problemMatcher": []
+    }
+  ]
+}

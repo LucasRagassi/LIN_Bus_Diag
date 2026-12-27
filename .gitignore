@@ -4,7 +4,8 @@
 .piolibdeps/
 
 # VS Code
-.vscode/
+/.vscode/*
+!/.vscode/tasks.json
 
 # Python
 __pycache__/
@@ -27,3 +28,6 @@ secrets.h
 
 # Capturas locais
 captures/raw/
+
+# Ambiente RTOS local
+/.tools/
